@@ -1,0 +1,324 @@
+# ============================================
+# SECRET: Secure storage for sensitive data
+# ============================================
+# IMPORTANT: This Secret must be created from environment variables
+# DO NOT commit secrets to Git!
+#
+# Create the secret using one of these methods:
+#
+# Method 1: From environment variables (RECOMMENDED)
+#   export POSTGRES_USER="your-username"
+#   export POSTGRES_PASSWORD="your-password"
+#   export POSTGRES_DB="your-database"
+#   kubectl create secret generic postgres-secret \
+#     --namespace=h-game \
+#     --from-literal=postgres-user="$POSTGRES_USER" \
+#     --from-literal=postgres-password="$POSTGRES_PASSWORD" \
+#     --from-literal=postgres-db="$POSTGRES_DB"
+#
+# Method 2: From literal values (NOT RECOMMENDED for production)
+#   kubectl create secret generic postgres-secret \
+#     --namespace=h-game \
+#     --from-literal=postgres-user="your-username" \
+#     --from-literal=postgres-password="your-password" \
+#     --from-literal=postgres-db="your-database"
+#
+# Method 3: From a file
+#   kubectl create secret generic postgres-secret \
+#     --namespace=h-game \
+#     --from-file=postgres-user=./secrets/postgres-user.txt \
+#     --from-file=postgres-password=./secrets/postgres-password.txt \
+#     --from-file=postgres-db=./secrets/postgres-db.txt
+#
+# Verify secret was created:
+#   kubectl get secret postgres-secret -n h-game
+#
+# Security notes:
+# 1. RBAC controls who can read Secrets
+# 2. Never commit real passwords to Git
+# 3. Rotate secrets regularly
+# 4. Use environment variables or secret management tools (Vault, Sealed Secrets, etc.)
+
+---
+# ============================================
+# SERVICE: Stable network endpoint for PostgreSQL
+# ============================================
+# Provides DNS name for database access
+# Type: Headless (clusterIP: None) for StatefulSet
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-service
+  namespace: h-game
+  labels:
+    app: postgres
+spec:
+  # ============================================
+  # HEADLESS SERVICE
+  # ============================================
+  type: ClusterIP
+  clusterIP: None               # Headless service
+  # Headless = No load balancing, direct Pod access
+  # Regular: postgres-service → random Pod
+  # Headless: postgres-0.postgres-service → specific Pod
+  #           postgres-service → all Pod IPs
+  
+  # Why headless for StatefulSet?
+  # - Direct Pod addressing (postgres-0.postgres-service)
+  # - Database replication needs stable Pod identity
+  # - Primary/replica distinction requires direct access
+  
+  selector:
+    app: postgres               # Route to Pods with app=postgres label
+  
+  ports:
+  - name: postgres
+    protocol: TCP
+    port: 5432                  # PostgreSQL default port
+    targetPort: 5432            # Pod port (same as containerPort)
+
+# DNS names created:
+# 1. postgres-service (all Pods)
+# 2. postgres-service.h-game.svc.cluster.local (FQDN)
+# 3. postgres-0.postgres-service (specific Pod)
+# 4. postgres-0.postgres-service.h-game.svc.cluster.local (Pod FQDN)
+
+# Backend will use: postgres-service:5432 (simple form)
+
+
+---
+# ============================================
+# STATEFULSET: Manages PostgreSQL database
+# ============================================
+# Provides stable identity, persistent storage, ordered deployment
+
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: h-game
+  labels:
+    app: postgres
+    component: database
+spec:
+  # ============================================
+  # SERVICE NAME (REQUIRED)
+  # ============================================
+  serviceName: postgres-service  # Must match Service name
+  # Used for:
+  # - DNS: postgres-0.postgres-service
+  # - Network identity
+  # - Service discovery
+  
+  replicas: 1                    # Single database (no replication yet)
+  # Note: Database replication is complex, start with 1
+  # Production: Consider managed DB (RDS, Cloud SQL)
+  
+  # ============================================
+  # SELECTOR
+  # ============================================
+  selector:
+    matchLabels:
+      app: postgres              # Must match template labels
+  
+  # ============================================
+  # POD TEMPLATE
+  # ============================================
+  template:
+    metadata:
+      labels:
+        app: postgres            # Service selector target
+        component: database
+    spec:
+      containers:
+      - name: postgres
+        image: postgres:15-alpine  # PostgreSQL 15 (lightweight)
+        # Alpine = smaller image, faster pulls
+        # 15 = stable, widely supported version
+        
+        # ============================================
+        # SECURITY CONTEXT
+        # ============================================
+        securityContext:
+          allowPrivilegeEscalation: false
+          # Prevent privilege escalation attacks
+          # PostgreSQL runs as postgres user (non-root) by default
+          runAsNonRoot: true
+          # Container runs as non-root user (postgres:999)
+          # This is the default for postgres:15-alpine image
+        
+        # ============================================
+        # PORT CONFIGURATION
+        # ============================================
+        ports:
+        - containerPort: 5432    # PostgreSQL default port
+          name: postgres
+          protocol: TCP
+        
+        # ============================================
+        # ENVIRONMENT VARIABLES (from Secret)
+        # ============================================
+        env:
+        # PostgreSQL initialization variables
+        # Only used on first start (database creation)
+        
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: postgres-user
+          # Gets value from Secret: postgres-secret.data.postgres-user
+          # Decoded automatically by Kubernetes
+        
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: postgres-password
+          # Superuser password (required)
+        
+        - name: POSTGRES_DB
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: postgres-db
+          # Database name to create on initialization
+        
+        - name: PGDATA
+          value: /var/lib/postgresql/data/pgdata
+          # PostgreSQL data directory
+          # Must be subdirectory of mounted volume
+          # Avoids "lost+found" conflicts on some filesystems
+        
+        # ============================================
+        # VOLUME MOUNTS
+        # ============================================
+        volumeMounts:
+        - name: postgres-storage   # Matches PVC name in volumeClaimTemplates
+          mountPath: /var/lib/postgresql/data
+          # PostgreSQL stores all data here:
+          # - Database files
+          # - WAL logs
+          # - Configuration
+          # This directory is backed by PersistentVolume
+        
+        - name: postgres-init-sql  # ConfigMap with initialization SQL
+          mountPath: /docker-entrypoint-initdb.d
+          readOnly: true
+          # PostgreSQL automatically runs any .sql files in this directory
+          # on FIRST startup (when data directory is empty)
+          # This is the standard, production-ready way to initialize databases
+          # Files are executed in alphabetical order
+          # Only runs once - subsequent restarts ignore this directory
+        
+        # ============================================
+        # RESOURCE MANAGEMENT
+        # ============================================
+        resources:
+          requests:
+            cpu: "500m"            # 0.5 CPU (query processing)
+            memory: "512Mi"        # 512MB (working set + buffers)
+          limits:
+            cpu: "1000m"           # 1 CPU max (peak load)
+            memory: "1Gi"          # 1GB max (OOM kill threshold)
+        # Database note: Memory limits are critical
+        # Too low = OOM kills = data corruption risk
+        # Too high = wasted resources
+        
+        # ============================================
+        # LIVENESS PROBE
+        # ============================================
+        livenessProbe:
+          exec:
+            command:
+            - /bin/sh
+            - -c
+            - pg_isready -U $POSTGRES_USER
+          # pg_isready: PostgreSQL health check utility
+          # Returns 0 if server is accepting connections
+          # Returns non-zero if server is down
+          
+          initialDelaySeconds: 30  # Wait for PostgreSQL startup
+          periodSeconds: 10        # Check every 10 seconds
+          timeoutSeconds: 5        # Command timeout
+          failureThreshold: 3      # Restart after 3 failures
+        # Timeline:
+        # 0:00 - Container starts
+        # 0:30 - First check (PostgreSQL initializing)
+        # 0:40 - Second check (might fail if slow init)
+        # 0:50 - Third check (should pass)
+        
+        # ============================================
+        # READINESS PROBE
+        # ============================================
+        readinessProbe:
+          exec:
+            command:
+            - /bin/sh
+            - -c
+            - pg_isready -U $POSTGRES_USER
+          # Same check as liveness, different purpose
+          # Liveness: Is DB alive? → Restart if dead
+          # Readiness: Can DB accept connections? → Route traffic if ready
+          
+          initialDelaySeconds: 10  # Check sooner
+          periodSeconds: 5         # Check frequently
+          timeoutSeconds: 3        # Faster timeout
+          failureThreshold: 2      # Mark not ready quickly
+        # Important: Service won't route traffic until readiness passes
+  
+  # ============================================
+  # VOLUMES (ConfigMaps, Secrets, etc.)
+  # ============================================
+  # Volumes that are not part of volumeClaimTemplates
+  # These are mounted from ConfigMaps, Secrets, or other sources
+  volumes:
+  - name: postgres-init-sql
+    configMap:
+      name: postgres-init-sql
+      # This ConfigMap contains the SQL initialization script
+      # Mounted to /docker-entrypoint-initdb.d/ in the container
+      # PostgreSQL automatically runs .sql files in this directory on first startup
+  
+  # ============================================
+  # PERSISTENT VOLUME CLAIM TEMPLATES
+  # ============================================
+  # StatefulSet automatically creates PVC for each Pod
+  # Pod postgres-0 gets PVC postgres-storage-postgres-0
+  # Pod postgres-1 gets PVC postgres-storage-postgres-1
+  volumeClaimTemplates:
+  - metadata:
+      name: postgres-storage     # Template name (used in volumeMounts)
+      labels:
+        app: postgres
+    spec:
+      accessModes:
+      - ReadWriteOnce            # Single node read/write
+      # Modes:
+      # - ReadWriteOnce (RWO): Single node, single Pod
+      # - ReadOnlyMany (ROX): Multiple nodes, read-only
+      # - ReadWriteMany (RWX): Multiple nodes, read-write (rare, expensive)
+      
+      storageClassName: gp2  # EKS default storage class (AWS EBS)
+      # StorageClass auto-provisions PersistentVolumes
+      # EKS uses gp2 (General Purpose SSD) by default
+      # Other options: gp3 (newer, cheaper), io1 (provisioned IOPS)
+      
+      resources:
+        requests:
+          storage: 5Gi           # Request 5GB storage
+      # Database grows over time, provision headroom
+      # Monitor usage: kubectl exec postgres-0 -- df -h /var/lib/postgresql/data
+
+# ============================================
+# WHAT KUBERNETES CREATES
+# ============================================
+# 1. StatefulSet: postgres
+# 2. Pod: postgres-0 (stable name)
+# 3. PVC: postgres-storage-postgres-0 (auto-created)
+# 4. PV: pvc-abc123 (auto-provisioned by StorageClass)
+#
+# Deletion behavior:
+# - Delete StatefulSet: Deletes Pod, keeps PVC (data preserved)
+# - Delete PVC manually: Deletes PV (data lost)

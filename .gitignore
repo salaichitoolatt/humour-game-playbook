@@ -1,0 +1,223 @@
+
+# Cursor AI rules
+.cursor/rules/codacy.mdc
+.cursor/rules/codacy.mdc.md
+
+# Ignore all markdown files except README.md and .md files in solutions/ and runbooks/
+*.md
+!README.md
+!solutions/*.md
+!runbooks/*.md
+!section-9-gitops/*.md
+
+# Ignore folders
+book/
+docker-reference/
+codacy/
+.codacy/
+
+# ========== SECRETS AND CREDENTIALS (NEVER COMMIT THESE!) ==========
+.env
+.env.*
+*.env
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+id_ecdsa*
+*.crt
+*.cert
+credentials.json
+secrets.yaml
+secrets.yml
+*.secret
+config/secrets.*
+**/secrets/
+
+# ========== NODE.JS ==========
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+package-lock.json
+yarn.lock
+.pnpm-debug.log*
+.npm
+.yarn/
+.pnp.*
+
+# ========== PYTHON ==========
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+ENV/
+.venv
+pip-log.txt
+pip-delete-this-directory.txt
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+*.egg
+
+# ========== LOGS ==========
+*.log
+logs/
+*.log.*
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+
+# ========== OPERATING SYSTEM FILES ==========
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Windows
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Linux
+*~
+.directory
+.Trash-*
+
+# ========== IDE AND EDITOR FILES ==========
+# VSCode / Cursor
+.vscode/
+.cursor/
+*.code-workspace
+.history/
+
+# IntelliJ IDEA
+.idea/
+*.iml
+*.iws
+*.ipr
+out/
+
+# Vim
+*.swp
+*.swo
+*.swn
+*~
+.netrwhist
+
+# Emacs
+*~
+\#*\#
+.\#*
+
+# Sublime Text
+*.sublime-project
+*.sublime-workspace
+
+# ========== BUILD ARTIFACTS ==========
+dist/
+frontend/dist/
+build/
+out/
+target/
+*.class
+*.o
+*.a
+*.lib
+*.dll
+*.exe
+*.bin
+*.jar
+*.war
+*.ear
+
+# ========== TEMPORARY FILES ==========
+*.tmp
+*.temp
+*.cache
+*.swp
+*.bak
+*.backup
+*.old
+temp/
+tmp/
+.cache/
+
+# ========== DATABASE ==========
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# ========== DOCKER ==========
+.dockerignore
+docker-compose.override.yml
+
+# ========== TERRAFORM ==========
+# Terraform directories
+.terraform/
+.terraform.lock.hcl
+.state-bucket-name
+
+# State files (contain passwords, endpoints, etc.) - NEVER commit!
+terraform.tfstate
+terraform.tfstate.backup
+*.tfstate
+*.tfstate.*
+terraform.tfstate.d/
+
+# Variable files with actual values - NEVER commit!
+terraform.tfvars
+*.tfvars
+*.tfvars.json
+!terraform.tfvars.example  # Allow example file (safe to commit)
+
+# Crash logs
+crash.log
+crash.*.log
+
+# Override files (for local testing)
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# CLI configuration
+.terraformrc
+terraform.rc
+
+# ========== AWS ==========
+.aws/
+*.pem
+credentials
+config
+
+# ========== KUBERNETES ==========
+*.kubeconfig
+kubeconfig
+
+# ========== MISC ==========
+*.zip
+*.tar
+*.tar.gz
+*.rar
+*.7z
+.vagrant/
+.chef/
+.kitchen/
+.env

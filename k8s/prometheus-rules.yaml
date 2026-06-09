@@ -1,0 +1,106 @@
+# Prometheus Alert Rules for H-Game
+# These rules define when alerts should fire
+
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: h-game-alerts
+  namespace: monitoring
+  labels:
+    release: prometheus  # Must match Prometheus ruleSelector
+    role: alert-rules
+spec:
+  groups:
+  - name: h-game.rules
+    interval: 30s
+    rules:
+    # Availability Alerts
+    - alert: ServiceDown
+      expr: up{job="backend-service"} == 0
+      for: 5m
+      labels:
+        severity: critical
+        service: backend
+      annotations:
+        summary: "H-Game backend service is down"
+        description: "Backend service has been down for more than 5 minutes. Job: backend-service"
+    
+    - alert: HighErrorRate
+      expr: |
+        rate(http_errors_total{job="backend-service"}[5m]) 
+        / 
+        rate(http_requests_total{job="backend-service"}[5m]) > 0.01
+      for: 5m
+      labels:
+        severity: critical
+        service: backend
+      annotations:
+        summary: "High error rate detected"
+        description: "Error rate is {{ $value | humanizePercentage }} (threshold: 1%)"
+    
+    # Latency Alerts
+    - alert: HighLatency
+      expr: |
+        histogram_quantile(0.95, 
+          rate(http_request_duration_seconds_bucket{job="backend-service"}[5m])
+        ) > 1
+      for: 5m
+      labels:
+        severity: warning
+        service: backend
+      annotations:
+        summary: "High latency detected"
+        description: "p95 latency is {{ $value }}s (threshold: 1s)"
+    
+    - alert: VeryHighLatency
+      expr: |
+        histogram_quantile(0.99, 
+          rate(http_request_duration_seconds_bucket{job="backend-service"}[5m])
+        ) > 3
+      for: 5m
+      labels:
+        severity: critical
+        service: backend
+      annotations:
+        summary: "Very high latency detected"
+        description: "p99 latency is {{ $value }}s (threshold: 3s)"
+    
+    # Resource Alerts
+    - alert: HighCPUUsage
+      expr: |
+        rate(container_cpu_usage_seconds_total{namespace="h-game", container="backend"}[5m]) > 0.8
+      for: 10m
+      labels:
+        severity: warning
+        service: backend
+      annotations:
+        summary: "High CPU usage"
+        description: "CPU usage is {{ $value | humanizePercentage }} (threshold: 80%)"
+    
+    - alert: HighMemoryUsage
+      expr: |
+        container_memory_usage_bytes{namespace="h-game", container="backend"} 
+        / 
+        container_spec_memory_limit_bytes{namespace="h-game", container="backend"} > 0.9
+      for: 10m
+      labels:
+        severity: warning
+        service: backend
+      annotations:
+        summary: "High memory usage"
+        description: "Memory usage is {{ $value | humanizePercentage }} (threshold: 90%)"
+    
+    # Business Metrics
+    - alert: LowRequestRate
+      expr: |
+        rate(http_requests_total{job="backend-service"}[1h]) 
+        < 
+        rate(http_requests_total{job="backend-service"}[1h] offset 1h) * 0.5
+      for: 30m
+      labels:
+        severity: warning
+        service: backend
+      annotations:
+        summary: "Request rate dropped significantly"
+        description: "Request rate dropped by more than 50% in the last hour"
+

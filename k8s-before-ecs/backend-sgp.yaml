@@ -1,0 +1,12 @@
+apiVersion: vpcresources.k8s.aws/v1beta1
+kind: SecurityGroupPolicy
+metadata:
+  name: backend-sgp
+  namespace: h-game
+spec:
+  podSelector:
+    matchLabels:
+      app: backend
+  securityGroups:
+    groupIds:
+      - sg-04cf9fcb6590ce656

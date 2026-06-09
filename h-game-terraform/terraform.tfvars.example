@@ -1,0 +1,91 @@
+# ============================================
+# TERRAFORM VARIABLE VALUES - EXAMPLE
+# ============================================
+#  IMPORTANT: Copy this file to terraform.tfvars and fill in your values
+#  terraform.tfvars is gitignored (never commit it!)
+#
+# Copy command:
+#   cp terraform.tfvars.example terraform.tfvars
+#   # Then edit terraform.tfvars with your actual values
+
+aws_region  = "us-east-1"
+environment = "learning"
+
+# VPC Configuration
+vpc_cidr     = "10.0.0.0/16"
+project_name = "h-game"
+
+availability_zones   = ["us-east-1a", "us-east-1b", "us-east-1c"]
+public_subnet_cidrs  = ["10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24"]
+private_subnet_cidrs = ["10.0.11.0/24", "10.0.12.0/24", "10.0.13.0/24"]
+internet_route_cidr  = "0.0.0.0/0" # Standard CIDR for "all internet traffic"
+
+# Security & NAT Configuration
+enable_nat_gateway = true
+nat_gateway_count  = 1 # Use 1 for learning (saves cost), 3 for production (high availability)
+
+# Port Configuration (standard ports - rarely change)
+backend_port  = 3001
+postgres_port = 5432
+redis_port    = 6379
+http_port     = 80
+https_port    = 443
+
+# EKS Cluster Configuration
+eks_cluster_name       = "h-game-prod"
+kubernetes_version     = "1.29"
+enable_cluster_logging = true
+cluster_log_types      = ["api", "audit", "authenticator", "controllerManager", "scheduler"]
+
+# EKS Node Configuration
+eks_node_instance_type = "t3.medium"
+eks_node_desired_size  = 2
+eks_node_min_size      = 2
+eks_node_max_size      = 8 # Increased for auto-scaling (was 4)
+node_group_name        = "h-game-nodes"
+node_capacity_type     = "SPOT" # Use SPOT for cost savings, ON_DEMAND for production
+
+# RDS Configuration
+rds_db_name        = "humor_memory_game"
+rds_username       = "gameuser"
+# ⚠️ CRITICAL: Password must be at least 16 characters and contain:
+#   - At least one uppercase letter (A-Z)
+#   - At least one lowercase letter (a-z)
+#   - At least one number (0-9)
+# Example: MySecurePassword123456
+rds_password       = "CHANGE_THIS_TO_SECURE_PASSWORD_123456" # ⚠️ CHANGE THIS!
+rds_instance_class = "db.t3.micro"
+rds_db_identifier  = "h-game-postgres"
+rds_port           = 5432
+
+# ElastiCache Configuration
+elasticache_node_type       = "cache.t3.micro"
+elasticache_num_cache_nodes = 1
+redis_cluster_id            = "h-game-redis"
+
+# ALB Configuration
+alb_name                             = "h-game-alb"
+alb_health_check_path                = "/health"
+alb_health_check_timeout             = 5
+alb_health_check_interval            = 30
+alb_health_check_healthy_threshold   = 2
+alb_health_check_unhealthy_threshold = 2
+alb_deregistration_delay             = 30
+alb_enable_deletion_protection       = false
+
+# ECR Configuration
+ecr_backend_repository   = "h-game-backend"
+ecr_frontend_repository  = "h-game-frontend"
+ecr_image_tag_mutability = "MUTABLE" # MUTABLE allows overwriting tags, IMMUTABLE prevents it
+ecr_scan_on_push         = true      # Enable security scanning
+
+# Monitoring & Alerts Configuration
+# Leave empty to disable email alerts
+alert_email = "" # ⚠️ Replace with your email, or leave empty to disable
+
+# Route53 & ACM Configuration (Optional - leave empty to skip)
+# Only needed if you have a domain name
+domain_name        = "" # e.g., "yourdomain.com" - leave empty to skip Route53
+app_subdomain      = "game" # e.g., "game" for game.yourdomain.com
+certificate_domain = "" # e.g., "*.yourdomain.com" - leave empty to skip ACM
+

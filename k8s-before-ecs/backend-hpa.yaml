@@ -1,0 +1,85 @@
+# ============================================
+# HORIZONTAL POD AUTOSCALER (HPA)
+# ============================================
+# Automatically scales backend Pods based on CPU and memory usage
+# 
+# Key points for beginners:
+# - HPA watches Pod metrics (CPU, memory)
+# - Scales up when usage exceeds targets
+# - Scales down when usage is below targets
+# - Prevents manual scaling (HPA manages it)
+
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: backend-hpa
+  namespace: h-game
+  labels:
+    app: backend
+    component: autoscaling
+spec:
+  # ============================================
+  # TARGET DEPLOYMENT
+  # ============================================
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: backend
+  
+  # ============================================
+  # REPLICA BOUNDS
+  # ============================================
+  minReplicas: 2      # Minimum 2 Pods (for redundancy and high availability)
+  maxReplicas: 10     # Maximum 10 Pods (prevents runaway scaling and resource exhaustion)
+  
+  # ============================================
+  # SCALING METRICS
+  # ============================================
+  # HPA scales based on these metrics
+  # If ANY metric exceeds target, HPA scales up
+  # If ALL metrics are below target, HPA scales down
+  metrics:
+  # Metric 1: CPU utilization
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70  # Target: 70% CPU usage per Pod
+        # Example: If Pod requests 100m CPU, target is 70m usage
+        # Current usage: ~16-22m (16-22%), so won't scale up yet
+  
+  # Metric 2: Memory utilization
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80  # Target: 80% memory usage per Pod
+        # Example: If Pod requests 128Mi memory, target is ~102Mi usage
+        # Current usage: ~65-84Mi (51-66%), so won't scale up yet
+  
+  # ============================================
+  # SCALING BEHAVIOR
+  # ============================================
+  behavior:
+    # Scale Down: Conservative (avoid thrashing)
+    scaleDown:
+      stabilizationWindowSeconds: 60  # Wait 60s before scaling down (prevents rapid downscaling)
+      policies:
+      - type: Percent
+        value: 50                     # Scale down by max 50% at a time
+        periodSeconds: 60             # Every 60 seconds
+    
+    # Scale Up: Aggressive (handle traffic spikes quickly)
+    scaleUp:
+      stabilizationWindowSeconds: 0   # Scale up immediately (no waiting)
+      policies:
+      - type: Percent
+        value: 100                    # Can double Pod count quickly (100% increase)
+        periodSeconds: 30             # Every 30 seconds
+      - type: Pods
+        value: 2                      # Or add 2 Pods at a time
+        periodSeconds: 30             # Every 30 seconds
+      selectPolicy: Max               # Use the more aggressive policy (whichever adds more Pods)
+

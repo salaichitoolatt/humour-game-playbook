@@ -1,0 +1,154 @@
+# ============================================
+# GREEN DEPLOYMENT (P3: Blue/Green Deployment)
+# ============================================
+# Purpose: New version being deployed (not serving traffic initially)
+#
+# Blue/Green Strategy:
+# - Blue = Current version (serving traffic)
+# - Green = New version (being tested)
+# - After validation, traffic switches: blue → green
+#
+# Deployment Flow:
+# 1. Deploy green with new image
+# 2. Wait for green pods to be ready
+# 3. Run smoke test on green
+# 4. If test passes, switch service selector to green
+# 5. Green now serves traffic, blue kept for rollback
+#
+# Note: Image is updated by workflow using: kubectl set image
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend-green
+  labels:
+    app: backend
+    version: green  # This label identifies green pods
+spec:
+  replicas: 3  # Run 3 pods for high availability
+  selector:
+    matchLabels:
+      app: backend
+      version: green  # Select pods with this label
+  template:
+    metadata:
+      labels:
+        app: backend
+        version: green  # Pods get this label
+    spec:
+      containers:
+      - name: backend
+        # Image will be updated by kubectl set image during deployment
+        image: PLACEHOLDER_ECR_REGISTRY/h-game-backend:latest
+        imagePullPolicy: Always  # Always pull latest image
+        ports:
+        - containerPort: 3001  # Port the app listens on
+          name: http
+        env:
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: NODE_ENV
+        - name: PORT
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: PORT
+        - name: API_TIMEOUT
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: API_TIMEOUT
+        - name: LOG_LEVEL
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: LOG_LEVEL
+        - name: ENABLE_CACHE
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: ENABLE_CACHE
+        - name: ENABLE_METRICS
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: ENABLE_METRICS
+        - name: DB_HOST
+          value: "REPLACE_WITH_YOUR_RDS_ENDPOINT"  # From Terraform: terraform output -raw rds_endpoint
+        - name: DB_PORT
+          value: "5432"
+        - name: DB_MAX_CONNECTIONS
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: DB_POOL_SIZE
+        - name: DB_IDLE_TIMEOUT
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: DB_IDLE_TIMEOUT
+        - name: DB_CONNECTION_TIMEOUT
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: DB_CONNECTION_TIMEOUT
+        - name: DB_NAME
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: postgres-db
+        - name: DB_USER
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: postgres-user
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: postgres-password
+        - name: REDIS_HOST
+          value: "REPLACE_WITH_YOUR_ELASTICACHE_ENDPOINT"  # From Terraform: terraform output -raw redis_endpoint
+        - name: REDIS_PORT
+          value: "6379"
+        - name: REDIS_TTL
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: REDIS_TTL
+        - name: RATE_LIMIT_WINDOW_MS
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: RATE_LIMIT_WINDOW_MS
+        - name: RATE_LIMIT_MAX_REQUESTS
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: RATE_LIMIT_MAX_REQUESTS
+        resources:
+          requests:
+            cpu: "200m"
+            memory: "256Mi"
+          limits:
+            cpu: "500m"
+            memory: "512Mi"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 3001
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 3001
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 2
+

@@ -1,0 +1,49 @@
+name: Terraform Destroy
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "destroy" to confirm'
+        required: true
+        type: string
+
+env:
+  TF_VERSION: '1.5.7'
+  AWS_REGION: 'us-east-1'
+  TF_DIR: './h-game-terraform'
+
+jobs:
+  destroy:
+    name: Destroy Infrastructure
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    steps:
+      - name: Confirm Destruction
+        if: github.event.inputs.confirm != 'destroy'
+        run: |
+          echo " Destruction not confirmed. You must type 'destroy' to proceed."
+          exit 1
+      
+      - uses: actions/checkout@v4
+      
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+      
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      
+      - name: Init
+        run: terraform init
+        working-directory: ${{ env.TF_DIR }}
+      
+      - name: Destroy
+        run: terraform destroy -auto-approve
+        working-directory: ${{ env.TF_DIR }}
+

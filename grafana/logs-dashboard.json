@@ -1,0 +1,116 @@
+{
+  "dashboard": {
+    "title": "H-Game Logs",
+    "tags": ["logs", "loki", "h-game"],
+    "timezone": "browser",
+    "schemaVersion": 16,
+    "version": 1,
+    "refresh": "30s",
+    "panels": [
+      {
+        "id": 1,
+        "title": "Log Volume",
+        "type": "graph",
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 0,
+          "y": 0
+        },
+        "targets": [
+          {
+            "expr": "sum(count_over_time({namespace=\"h-game\"}[1m]))",
+            "refId": "A",
+            "legendFormat": "Logs/min"
+          }
+        ],
+        "yaxes": [
+          {
+            "format": "short",
+            "label": "Logs per minute"
+          },
+          {
+            "format": "short"
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "title": "Error Logs",
+        "type": "logs",
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 12,
+          "y": 0
+        },
+        "targets": [
+          {
+            "expr": "{namespace=\"h-game\"} |= \"error\"",
+            "refId": "A"
+          }
+        ],
+        "options": {
+          "showTime": true,
+          "showLabels": true,
+          "sortOrder": "Descending"
+        }
+      },
+      {
+        "id": 3,
+        "title": "Logs by Service",
+        "type": "graph",
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 0,
+          "y": 8
+        },
+        "targets": [
+          {
+            "expr": "sum by (app) (count_over_time({namespace=\"h-game\"}[1m]))",
+            "refId": "A",
+            "legendFormat": "{{app}}"
+          }
+        ],
+        "yaxes": [
+          {
+            "format": "short",
+            "label": "Logs per minute"
+          },
+          {
+            "format": "short"
+          }
+        ]
+      },
+      {
+        "id": 4,
+        "title": "HTTP Request Rate",
+        "type": "graph",
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 12,
+          "y": 8
+        },
+        "targets": [
+          {
+            "expr": "sum(rate({namespace=\"h-game\"} | json | message=\"HTTP request\" [1m]))",
+            "refId": "A",
+            "legendFormat": "Requests/sec"
+          }
+        ],
+        "yaxes": [
+          {
+            "format": "reqps",
+            "label": "Requests per second"
+          },
+          {
+            "format": "short"
+          }
+        ]
+      }
+    ]
+  }
+}
+

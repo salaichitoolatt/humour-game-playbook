@@ -1,0 +1,36 @@
+# H-Game Service Level Objectives (SLOs)
+# These define reliability targets for the service
+
+slo_definitions:
+  availability:
+    name: "H-Game Availability"
+    description: "Service availability target"
+    sli: "availability"
+    target: 0.999  # 99.9%
+    window: "30d"
+    error_budget: 0.001  # 0.1% = 43 minutes/month
+  
+  latency_p95:
+    name: "H-Game Latency (p95)"
+    description: "95th percentile latency target"
+    sli: "latency_p95"
+    target: 1.0  # 1 second
+    window: "30d"
+    error_budget: 0.05  # 5% of requests can exceed 1s
+  
+  latency_p99:
+    name: "H-Game Latency (p99)"
+    description: "99th percentile latency target"
+    sli: "latency_p99"
+    target: 3.0  # 3 seconds
+    window: "30d"
+    error_budget: 0.01  # 1% of requests can exceed 3s
+  
+  error_rate:
+    name: "H-Game Error Rate"
+    description: "Error rate target"
+    sli: "error_rate"
+    target: 0.001  # 0.1%
+    window: "30d"
+    error_budget: 0.001  # 0.1% error rate allowed
+

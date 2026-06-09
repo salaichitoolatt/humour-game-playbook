@@ -1,0 +1,39 @@
+# ============================================
+# INGRESS RESOURCE
+# ============================================
+# This routes external HTTP traffic to frontend-service
+# 
+# Key points for beginners:
+# - Ingress = HTTP router (routes by domain/path)
+# - Routes game.localhost → frontend-service:80
+# - Ingress Controller (NGINX) reads this config
+# - Users can access via http://game.localhost
+
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: frontend-ingress
+  namespace: h-game
+  labels:
+    app: frontend
+    component: web
+spec:
+  # Modern approach: Use ingressClassName (Kubernetes 1.18+)
+  # MicroK8s supports both "nginx" and "public" IngressClasses
+  ingressClassName: public
+  
+  # Ingress rules: How to route traffic
+  rules:
+  # Rule 1: Route game.localhost to frontend
+  - host: game.localhost                     # Domain name for local testing (RFC 6761 reserved)
+    http:
+      paths:
+      # Path 1: Root path (/) routes to frontend
+      - path: /                          # All paths starting with /
+        pathType: Prefix                 # Match prefix (/, /api, /anything)
+        backend:
+          service:
+            name: frontend-service       # Route to this Service
+            port:
+              number: 80                 # Service port
+

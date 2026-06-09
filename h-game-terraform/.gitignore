@@ -1,0 +1,48 @@
+# ============================================
+# TERRAFORM SENSITIVE FILES
+# ============================================
+# ⚠️ NEVER commit these files - they contain sensitive data!
+
+# Variable files with actual values
+terraform.tfvars
+*.tfvars
+!terraform.tfvars.example  # Allow example file
+
+# State files (contain passwords, endpoints, etc.)
+terraform.tfstate
+terraform.tfstate.backup
+*.tfstate
+*.tfstate.*
+
+# Terraform directories
+.terraform/
+
+# Lock file - KEEP THIS (ensures version consistency)
+# NOTE: .terraform.lock.hcl SHOULD be committed to Git
+# It's already allowed (not ignored) - ensures everyone uses same provider versions
+
+# Crash logs
+crash.log
+crash.*.log
+
+# Override files (for local testing)
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# CLI configuration
+.terraformrc
+terraform.rc
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+

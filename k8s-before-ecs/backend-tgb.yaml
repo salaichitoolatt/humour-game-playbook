@@ -1,0 +1,11 @@
+apiVersion: elbv2.k8s.aws/v1beta1
+kind: TargetGroupBinding
+metadata:
+  name: backend-tgb
+  namespace: h-game
+spec:
+  serviceRef:
+    name: backend-service
+    port: 3001
+  targetGroupARN: REPLACE_WITH_YOUR_BACKEND_TARGET_GROUP_ARN  # From Terraform or AWS Console
+  targetType: ip  # Register pod IPs directly

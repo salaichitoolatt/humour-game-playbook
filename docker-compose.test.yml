@@ -1,0 +1,79 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: testuser
+      POSTGRES_PASSWORD: testpass
+      POSTGRES_DB: testdb
+    tmpfs:
+      - /var/lib/postgresql/data  # Use memory (data deleted when container stops)
+    networks:
+      - test-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U testuser"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis-test
+    tmpfs:
+      - /data
+    networks:
+      - test-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: humor-game-backend:test
+    environment:
+      NODE_ENV: test
+      PORT: 3001
+      DATABASE_URL: postgresql://testuser:testpass@postgres:5432/testdb
+      REDIS_URL: redis://redis:6379
+    networks:
+      - test-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "--timeout=5", "http://127.0.0.1:3001/health"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 40s
+    ports:
+      - "3002:3001"  # Use port 3002 to avoid conflict with main docker-compose (3001)
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: humor-game-frontend:test
+    networks:
+      - test-net
+    depends_on:
+      - backend
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    ports:
+      - "8081:80"  # Use port 8081 to avoid conflict with main docker-compose (80)
+
+networks:
+  test-net:
+    driver: bridge

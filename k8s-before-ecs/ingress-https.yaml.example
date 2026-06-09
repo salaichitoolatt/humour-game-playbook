@@ -1,0 +1,75 @@
+# ============================================
+# INGRESS WITH HTTPS (EXAMPLE)
+# ============================================
+# This is an example showing how to add HTTPS to your Ingress
+# Copy the annotations below to your ingress.yaml when you have an ACM certificate
+#
+# ⚠️ PREREQUISITES:
+# - ACM certificate created and validated (see acm.tf)
+# - Certificate ARN obtained from Terraform output
+#
+# 📝 USAGE:
+# 1. Get certificate ARN: terraform output certificate_arn
+# 2. Add HTTPS annotations to your ingress.yaml
+# 3. Apply: kubectl apply -f k8s/ingress.yaml
+
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: h-game
+  namespace: h-game
+  annotations:
+    # ALB Configuration
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/security-groups: REPLACE_WITH_ALB_SG
+    alb.ingress.kubernetes.io/subnets: REPLACE_WITH_PUBLIC_SUBNETS
+    
+    # HTTPS Configuration (ADD THESE WHEN YOU HAVE ACM CERTIFICATE)
+    alb.ingress.kubernetes.io/certificate-arn: REPLACE_WITH_CERTIFICATE_ARN
+    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS-1-2-2017-01
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: '443'  # Redirect HTTP to HTTPS
+    
+    # Health Check Configuration
+    alb.ingress.kubernetes.io/healthcheck-interval-seconds: '15'
+    alb.ingress.kubernetes.io/healthcheck-timeout-seconds: '10'
+    alb.ingress.kubernetes.io/healthcheck-path: /health
+    alb.ingress.kubernetes.io/healthy-threshold-count: '2'
+    alb.ingress.kubernetes.io/unhealthy-threshold-count: '3'
+    
+    # ALB Name
+    alb.ingress.kubernetes.io/load-balancer-name: h-game-alb-ingress
+
+spec:
+  ingressClassName: alb
+  rules:
+  - http:
+      paths:
+      # Backend API routes (specific paths first - order matters!)
+      - path: /api
+        pathType: Prefix
+        backend:
+          service:
+            name: backend-service
+            port:
+              number: 3001
+      
+      # Health check endpoint
+      - path: /health
+        pathType: Exact
+        backend:
+          service:
+            name: backend-service
+            port:
+              number: 3001
+      
+      # Frontend routes (catch-all, comes last)
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: frontend-service
+            port:
+              number: 80
+

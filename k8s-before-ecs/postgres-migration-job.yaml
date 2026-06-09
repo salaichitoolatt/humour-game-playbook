@@ -1,0 +1,58 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-migration
+  namespace: h-game
+spec:
+  template:
+    spec:
+      containers:
+      - name: postgres-import
+        image: postgres:15-alpine
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          runAsUser: 999
+          capabilities:
+            drop:
+            - ALL
+        command:
+        - /bin/sh
+        - -c
+        - |
+          echo "Starting migration to RDS..."
+          # Use environment variables from Secret
+          psql -h "$RDS_ENDPOINT" \
+               -U "$PGUSER" \
+               -d "$PGDATABASE" \
+               -f /tmp/migration.sql
+          echo "Migration complete!"
+        env:
+        - name: RDS_ENDPOINT
+          value: "REPLACE_WITH_YOUR_RDS_ENDPOINT"
+        # Use Secret instead of hardcoded password
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: postgres-password
+        - name: PGUSER
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: postgres-user
+        - name: PGDATABASE
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: postgres-db
+        volumeMounts:
+        - name: migration-sql
+          mountPath: /tmp
+      volumes:
+      - name: migration-sql
+        configMap:
+          name: migration-sql
+      restartPolicy: Never
+  backoffLimit: 3
+

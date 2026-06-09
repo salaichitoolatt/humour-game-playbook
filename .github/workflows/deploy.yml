@@ -1,0 +1,302 @@
+# ============================================
+# DEPLOY WORKFLOW (P3 + P4)
+# ============================================
+# This workflow deploys your application to Kubernetes
+# P3: Multi-environment deployment with blue/green strategy
+# P4: Conditional execution - skip on [skip ci] or docs-only
+#
+# Environments:
+# - dev: Automatic deployment (no approval)
+# - staging: Requires 1 approval
+# - production: Requires 2 approvals + 5 min wait
+#
+# Blue/Green Deployment:
+# - Blue = current production (serving traffic)
+# - Green = new version (being tested)
+# - Switch traffic from blue → green after validation
+# - Keep blue running for 10 min (rollback window)
+#
+# P4 Optimizations:
+# - Conditional execution (skip on [skip ci])
+# - Only runs on code changes (not docs)
+
+name: Deploy
+
+# ============================================
+# WHEN TO RUN THIS WORKFLOW
+# ============================================
+# Triggers:
+# - Push to dev/staging/main branches
+# - Manual trigger via GitHub Actions UI
+# P4: Skips if commit message contains [skip ci] or is docs-only
+on:
+  push:
+    branches: [dev, staging, main]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - 'k8s/**'
+      - '.github/workflows/deploy.yml'
+  # Manual deployment (from GitHub Actions UI)
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        type: choice
+        options:
+          - dev
+          - staging
+          - production
+
+# ============================================
+# SHARED ENVIRONMENT VARIABLES
+# ============================================
+env:
+  AWS_REGION: us-east-1
+  ECR_REGISTRY: ${{ secrets.ECR_REGISTRY }}
+  EKS_CLUSTER: h-game-prod  # All environments use same cluster (cost savings)
+
+# ============================================
+# JOBS
+# ============================================
+jobs:
+  # ============================================
+  # P4: CONDITIONAL EXECUTION CHECK
+  # ============================================
+  # Skip deployment if:
+  # - Commit message contains [skip ci]
+  # - Only documentation files changed
+  check-skip:
+    name: Check if should skip
+    runs-on: ubuntu-latest
+    outputs:
+      should-skip: ${{ steps.check.outputs.skip }}
+    steps:
+    - name: Check commit message
+      id: check
+      run: |
+        # Check for [skip ci] in commit message
+        if echo "${{ github.event.head_commit.message }}" | grep -qi "\[skip ci\]"; then
+          echo "skip=true" >> $GITHUB_OUTPUT
+          echo "⏭️  Skipping deployment: [skip ci] found in commit message"
+          exit 0
+        fi
+        
+        echo "skip=false" >> $GITHUB_OUTPUT
+        echo "✅ Running deployment"
+
+  # ============================================
+  # JOB 1: DETERMINE ENVIRONMENT
+  # ============================================
+  # Purpose: Figure out which environment to deploy to
+  # Logic:
+  #   - main branch → production (h-game namespace)
+  #   - staging branch → staging (h-game-staging namespace)
+  #   - dev branch → dev (h-game-dev namespace)
+  #   - Manual trigger → use selected environment
+  # P4: Conditional execution - skip if [skip ci]
+  determine-environment:
+    if: needs.check-skip.outputs.should-skip != 'true'
+    needs: [check-skip]
+    name: Determine Environment
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.set-env.outputs.environment }}  # dev/staging/production
+      namespace: ${{ steps.set-env.outputs.namespace }}  # Kubernetes namespace
+      cluster: ${{ steps.set-env.outputs.cluster }}  # EKS cluster name
+    
+    steps:
+    - name: Set environment
+      id: set-env
+      run: |
+        # Use manual input if provided, otherwise use branch name
+        ENV_INPUT="${{ github.event.inputs.environment }}"
+        BRANCH="${{ github.ref_name }}"
+        
+        # Production: main branch or manual selection
+        if [[ "$ENV_INPUT" == "production" ]] || [[ "$BRANCH" == "main" ]]; then
+          echo "environment=production" >> $GITHUB_OUTPUT
+          echo "namespace=h-game" >> $GITHUB_OUTPUT  # Production namespace
+          echo "cluster=h-game-prod" >> $GITHUB_OUTPUT
+        # Staging: staging branch or manual selection
+        elif [[ "$ENV_INPUT" == "staging" ]] || [[ "$BRANCH" == "staging" ]]; then
+          echo "environment=staging" >> $GITHUB_OUTPUT
+          echo "namespace=h-game-staging" >> $GITHUB_OUTPUT  # Staging namespace
+          echo "cluster=h-game-prod" >> $GITHUB_OUTPUT
+        # Dev: everything else
+        else
+          echo "environment=dev" >> $GITHUB_OUTPUT
+          echo "namespace=h-game-dev" >> $GITHUB_OUTPUT  # Dev namespace
+          echo "cluster=h-game-prod" >> $GITHUB_OUTPUT
+        fi
+
+  # ============================================
+  # JOB 2: DEPLOY TO KUBERNETES
+  # ============================================
+  # Purpose: Deploy application using blue/green strategy
+  # Blue/Green Process:
+  #   1. Deploy new version to "green" (inactive)
+  #   2. Wait for green to be healthy
+  #   3. Run smoke test on green
+  #   4. Switch traffic from blue → green
+  #   5. Keep blue running for 10 min (rollback window)
+  #   6. Scale down blue after rollback window
+  # P4: Conditional execution - skip if [skip ci]
+  deploy:
+    name: Deploy to ${{ needs.determine-environment.outputs.environment }}
+    runs-on: ubuntu-latest
+    if: needs.check-skip.outputs.should-skip != 'true'
+    needs: [check-skip, determine-environment]
+    # This triggers GitHub environment protection rules (approvals)
+    environment: ${{ needs.determine-environment.outputs.environment }}
+    
+    steps:
+    # Step 1: Get code from GitHub
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    # Step 2: Configure AWS credentials (needed to access EKS)
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+    
+    # Step 3: Configure kubectl to talk to EKS cluster
+    # This downloads cluster credentials and sets up kubectl
+    - name: Update kubeconfig
+      run: |
+        aws eks update-kubeconfig \
+          --name ${{ env.EKS_CLUSTER }} \
+          --region ${{ env.AWS_REGION }}
+    
+    # Step 4: Create namespace if it doesn't exist
+    # Namespaces isolate environments (dev/staging/prod)
+    - name: Ensure namespace exists
+      run: |
+        NAMESPACE="${{ needs.determine-environment.outputs.namespace }}"
+        # --dry-run=client: Don't actually create, just check
+        # If namespace doesn't exist, create it
+        kubectl create namespace $NAMESPACE --dry-run=client -o yaml | kubectl apply -f -
+    
+    # ============================================
+    # BLUE/GREEN DEPLOYMENT
+    # ============================================
+    # Blue = Current version (serving traffic)
+    # Green = New version (being tested)
+    # Strategy: Deploy green → Test green → Switch traffic → Keep blue for rollback
+    - name: Blue/Green Deploy
+      run: |
+        NAMESPACE="${{ needs.determine-environment.outputs.namespace }}"
+        IMAGE="${{ env.ECR_REGISTRY }}/h-game-backend:${{ github.sha }}"
+        
+        # Step 1: Deploy green deployment (new version, not serving traffic yet)
+        echo "Deploying green (new version)..."
+        kubectl apply -f k8s/deployment-green.yml -n $NAMESPACE
+        
+        # Step 2: Update green with the new Docker image
+        echo "Updating green with image: $IMAGE"
+        kubectl set image deployment/backend-green \
+          backend=$IMAGE \
+          -n $NAMESPACE
+        
+        # Step 3: Wait for green pods to be ready (max 5 minutes)
+        echo "Waiting for green deployment to be ready..."
+        kubectl wait --for=condition=available \
+          deployment/backend-green -n $NAMESPACE --timeout=300s || exit 1
+        
+        # Step 4: Run smoke test on green (verify it works)
+        echo "Running smoke test on green..."
+        kubectl run smoke-test --image=curlimages/curl \
+          --rm -i --restart=Never -n $NAMESPACE -- \
+          curl -f http://backend-green-service.$NAMESPACE.svc.cluster.local:3001/health || exit 1
+        echo "✅ Smoke test passed!"
+        
+        # Step 5: Switch traffic from blue → green
+        # This changes the service selector to point to green pods
+        echo "Switching traffic from blue to green..."
+        kubectl patch service backend-service -n $NAMESPACE \
+          -p '{"spec":{"selector":{"version":"green"}}}' || \
+          kubectl apply -f k8s/service-backend.yml -n $NAMESPACE
+        echo "✅ Traffic switched to green!"
+        
+        # Step 6: Keep blue running for 10 minutes (rollback window)
+        # If something goes wrong, we can quickly switch back to blue
+        echo "Keeping blue deployment for 10-minute rollback window..."
+        sleep 600  # 10 minutes = 600 seconds
+        
+        # Step 7: Scale down blue after rollback window expires
+        echo "Rollback window expired. Scaling down blue..."
+        kubectl scale deployment/backend-blue --replicas=0 -n $NAMESPACE || true
+
+  # ============================================
+  # JOB 3: ROLLBACK ON FAILURE
+  # ============================================
+  # Purpose: Automatically rollback if deployment fails
+  # Triggered: Only if deploy job fails
+  # Action: Switch traffic back to blue (previous version)
+  rollback:
+    name: Rollback on Failure
+    if: failure()  # Only run if deploy job fails
+    needs: [deploy, determine-environment]
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+    
+    # Automatic rollback: Switch back to blue (previous working version)
+    - name: Rollback deployment
+      run: |
+        NAMESPACE="${{ needs.determine-environment.outputs.namespace }}"
+        
+        # Configure kubectl
+        aws eks update-kubeconfig --name ${{ env.EKS_CLUSTER }} --region ${{ env.AWS_REGION }}
+        
+        # Step 1: Switch service selector back to blue
+        echo "Rolling back: Switching traffic back to blue..."
+        kubectl patch service backend-service -n $NAMESPACE \
+          -p '{"spec":{"selector":{"version":"blue"}}}'
+        
+        # Step 2: Make sure blue has enough replicas
+        echo "Scaling up blue deployment..."
+        kubectl scale deployment/backend-blue --replicas=3 -n $NAMESPACE
+        
+        # Step 3: Wait for blue to be ready
+        echo "Waiting for blue deployment to be ready..."
+        kubectl rollout status deployment/backend-blue -n $NAMESPACE --timeout=300s
+        
+        echo "✅ Rollback complete. Traffic switched back to blue deployment."
+
+  # ============================================
+  # JOB 4: DEPLOYMENT NOTIFICATION
+  # ============================================
+  # Purpose: Notify team about deployment status
+  # Runs: Always (success or failure)
+  # Note: Uncomment Slack section if you have SLACK_WEBHOOK secret
+  notify:
+    name: Deployment Notification
+    if: always()  # Run even if deploy fails
+    needs: [deploy, determine-environment]
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Deployment status
+      run: |
+        echo "Deployment to ${{ needs.determine-environment.outputs.environment }}"
+        echo "Status: ${{ job.status }}"
+        echo "Commit: ${{ github.sha }}"
+        echo "Author: ${{ github.actor }}"
+        echo "Namespace: ${{ needs.determine-environment.outputs.namespace }}"
+        # Add Slack notification here if SLACK_WEBHOOK secret is configured
+        # uses: 8398a7/action-slack@v3
+        # with:
+        #   status: ${{ job.status }}
+        #   webhook_url: ${{ secrets.SLACK_WEBHOOK }}
+

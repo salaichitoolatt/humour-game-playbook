@@ -1,0 +1,58 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rds-init
+  namespace: h-game
+spec:
+  template:
+    spec:
+      containers:
+      - name: postgres-init
+        image: postgres:15-alpine
+        command:
+        - /bin/sh
+        - -c
+        - |
+          echo "Initializing RDS database schema..."
+          echo "Connecting to: $RDS_ENDPOINT"
+          echo "Database: $PGDATABASE"
+          echo "User: $PGUSER"
+          # Use environment variables from Secret
+          psql -h "$RDS_ENDPOINT" \
+               -U "$PGUSER" \
+               -d "$PGDATABASE" \
+               -f /tmp/init.sql
+          echo "Schema initialization complete!"
+        env:
+        # RDS host (substitute your endpoint from: terraform output -raw rds_endpoint)
+        - name: RDS_ENDPOINT
+          value: "REPLACE_WITH_YOUR_RDS_ENDPOINT"
+        # Use Secret instead of hardcoded password
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: postgres-password
+        - name: PGUSER
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: postgres-user
+        - name: PGDATABASE
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: postgres-db
+        volumeMounts:
+        - name: init-sql
+          mountPath: /tmp
+      volumes:
+      - name: init-sql
+        configMap:
+          name: postgres-init-sql
+          items:
+          - key: combined-init.sql
+            path: init.sql
+      restartPolicy: Never
+  backoffLimit: 3
+

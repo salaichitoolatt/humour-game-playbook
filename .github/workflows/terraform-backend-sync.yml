@@ -1,0 +1,169 @@
+name: Sync Terraform Backend
+
+# ============================================
+# WORKFLOW TRIGGERS
+# ============================================
+# NOTE: Push trigger is COMMENTED OUT to prevent conflicts
+# When terraform.yml runs, this workflow would also trigger
+# causing state lock issues. Run this manually when needed.
+on:
+  workflow_dispatch:
+    inputs:
+      bucket_name:
+        description: 'S3 bucket name for Terraform state'
+        required: true
+        type: string
+        default: 'h-game-tfstate-playbook-UNIQUE_SUFFIX'
+      dynamodb_table:
+        description: 'DynamoDB table name for state locking'
+        required: true
+        type: string
+        default: 'h-game-terraform-state-lock'
+      auto_update:
+        description: 'Automatically update backend.tf if resources change?'
+        required: false
+        type: boolean
+        default: true
+  # ============================================
+  # DISABLED: Auto-trigger on backend.tf changes
+  # ============================================
+  # COMMENTED OUT to prevent conflicts with terraform.yml
+  # When you push Terraform changes, only terraform.yml should run
+  # Run this workflow manually when you need to sync the backend
+  # push:
+  #   branches: [main]
+  #   paths:
+  #     - 'h-game-terraform/backend.tf'
+
+env:
+  TF_DIR: './h-game-terraform'
+  AWS_REGION: 'us-east-1'
+
+jobs:
+  sync-backend:
+    name: Verify and Update Backend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+      
+      - name: Get Current Backend Config
+        id: current
+        run: |
+          CURRENT_BUCKET=$(grep 'bucket' ${{ env.TF_DIR }}/backend.tf | awk -F'"' '{print $2}' | head -1)
+          CURRENT_TABLE=$(grep 'dynamodb_table' ${{ env.TF_DIR }}/backend.tf | awk -F'"' '{print $2}' | head -1)
+          echo "bucket=$CURRENT_BUCKET" >> $GITHUB_OUTPUT
+          echo "table=$CURRENT_TABLE" >> $GITHUB_OUTPUT
+          echo "Current bucket: $CURRENT_BUCKET"
+          echo "Current table: $CURRENT_TABLE"
+      
+      - name: Set Target Backend Config
+        id: target
+        run: |
+          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
+            TARGET_BUCKET="${{ github.event.inputs.bucket_name }}"
+            TARGET_TABLE="${{ github.event.inputs.dynamodb_table }}"
+          else
+            TARGET_BUCKET="${{ steps.current.outputs.bucket }}"
+            TARGET_TABLE="${{ steps.current.outputs.table }}"
+          fi
+          echo "bucket=$TARGET_BUCKET" >> $GITHUB_OUTPUT
+          echo "table=$TARGET_TABLE" >> $GITHUB_OUTPUT
+          echo "Target bucket: $TARGET_BUCKET"
+          echo "Target table: $TARGET_TABLE"
+      
+      - name: Verify S3 Bucket
+        run: |
+          BUCKET="${{ steps.target.outputs.bucket }}"
+          echo "Verifying S3 bucket: $BUCKET"
+          aws s3api head-bucket --bucket "$BUCKET" || {
+            echo "Bucket $BUCKET does not exist or is not accessible"
+            exit 1
+          }
+          echo "Bucket $BUCKET exists"
+      
+      - name: Verify DynamoDB Table
+        run: |
+          TABLE="${{ steps.target.outputs.table }}"
+          echo "Verifying DynamoDB table: $TABLE"
+          aws dynamodb describe-table --table-name "$TABLE" --region ${{ env.AWS_REGION }} || {
+            echo "Table $TABLE does not exist or is not accessible"
+            exit 1
+          }
+          echo "Table $TABLE exists"
+      
+      - name: Update backend.tf
+        if: |
+          github.event.inputs.auto_update != 'false' &&
+          (steps.current.outputs.bucket != steps.target.outputs.bucket ||
+           steps.current.outputs.table != steps.target.outputs.table)
+        run: |
+          BUCKET="${{ steps.target.outputs.bucket }}"
+          TABLE="${{ steps.target.outputs.table }}"
+          
+          cat > ${{ env.TF_DIR }}/backend.tf << 'EOF'
+          # ============================================
+          # TERRAFORM REMOTE STATE BACKEND
+          # ============================================
+          # Stores state in S3 (backed up, team accessible)
+          # Uses DynamoDB for locking (prevents concurrent modifications)
+          # Auto-updated by GitHub Actions workflow
+          
+          terraform {
+            backend "s3" {
+              bucket         = "BUCKET_PLACEHOLDER"
+              key            = "terraform.tfstate"
+              region         = "us-east-1"
+              dynamodb_table = "TABLE_PLACEHOLDER"
+              encrypt        = true
+            }
+          }
+          EOF
+          
+          sed -i.bak "s/BUCKET_PLACEHOLDER/$BUCKET/g" ${{ env.TF_DIR }}/backend.tf
+          sed -i.bak "s/TABLE_PLACEHOLDER/$TABLE/g" ${{ env.TF_DIR }}/backend.tf
+          rm ${{ env.TF_DIR }}/backend.tf.bak
+          
+          echo "Updated backend.tf with bucket: $BUCKET, table: $TABLE"
+      
+      - name: Commit Changes
+        if: |
+          github.event.inputs.auto_update != 'false' &&
+          (steps.current.outputs.bucket != steps.target.outputs.bucket ||
+           steps.current.outputs.table != steps.target.outputs.table)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add ${{ env.TF_DIR }}/backend.tf
+          if git diff --staged --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "chore: Update Terraform backend configuration
+
+            - Bucket: ${{ steps.target.outputs.bucket }}
+            - DynamoDB table: ${{ steps.target.outputs.table }}
+            - Auto-updated by workflow"
+            git push
+            echo "Committed and pushed backend.tf update"
+          fi
+      
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.5.7'
+      
+      - name: Test Backend Connection
+        run: |
+          cd ${{ env.TF_DIR }}
+          terraform init \
+            -backend-config="bucket=${{ steps.target.outputs.bucket }}" \
+            -backend-config="dynamodb_table=${{ steps.target.outputs.table }}" \
+            -backend-config="region=${{ env.AWS_REGION }}"
+          terraform validate
+          echo "Backend configuration is valid"

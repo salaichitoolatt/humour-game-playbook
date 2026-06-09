@@ -1,0 +1,66 @@
+# SLO Recording Rules for H-Game
+# These rules calculate SLO metrics and error budgets
+
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: h-game-slos
+  namespace: monitoring
+  labels:
+    release: prometheus  # Must match Prometheus ruleSelector
+    role: slo-rules
+spec:
+  groups:
+  - name: slo.availability
+    interval: 30s
+    rules:
+    # Availability ratio over last 30 days
+    - record: slo:availability:ratio
+      expr: |
+        avg_over_time(up{job="backend-service"}[30d])
+    
+    # Error budget: how much of the 0.1% budget is consumed
+    - record: slo:availability:error_budget
+      expr: |
+        1 - (slo:availability:ratio / 0.999)
+  
+  - name: slo.latency
+    interval: 30s
+    rules:
+    # Latency percentiles
+    - record: slo:latency:p95
+      expr: |
+        histogram_quantile(0.95, 
+          rate(http_request_duration_seconds_bucket{job="backend-service"}[5m])
+        )
+    
+    - record: slo:latency:p99
+      expr: |
+        histogram_quantile(0.99, 
+          rate(http_request_duration_seconds_bucket{job="backend-service"}[5m])
+        )
+    
+    # Error budget for latency (percentage of requests exceeding threshold)
+    - record: slo:latency:p95:error_budget
+      expr: |
+        (slo:latency:p95 > 1.0) / 0.05
+    
+    - record: slo:latency:p99:error_budget
+      expr: |
+        (slo:latency:p99 > 3.0) / 0.01
+  
+  - name: slo.error_rate
+    interval: 30s
+    rules:
+    # Error rate ratio
+    - record: slo:error_rate:ratio
+      expr: |
+        rate(http_errors_total{job="backend-service"}[5m]) 
+        / 
+        rate(http_requests_total{job="backend-service"}[5m])
+    
+    # Error budget: how much of the 0.1% error rate budget is consumed
+    - record: slo:error_rate:error_budget
+      expr: |
+        (slo:error_rate:ratio - 0.001) / 0.001
+

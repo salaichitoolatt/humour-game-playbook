@@ -1,0 +1,58 @@
+# G5: GitOps CI/CD workflow — updates h-game-gitops, ArgoCD deploys
+# Prerequisites:
+#   1. Disable Section 7 deploy.yml kubectl steps before enabling this workflow
+#   2. Add GITOPS_PAT secret (PAT with repo scope) — GITHUB_TOKEN cannot push to h-game-gitops
+
+name: Build and Update GitOps
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+
+env:
+  ECR_REGISTRY: ${{ secrets.ECR_REGISTRY }}
+  AWS_REGION: us-east-1
+
+jobs:
+  build-and-update-gitops:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+
+    - name: Login to ECR
+      uses: aws-actions/amazon-ecr-login@v2
+
+    - name: Install kustomize
+      uses: imranismail/setup-kustomize@v2
+
+    - name: Build and push backend
+      run: |
+        docker build -t ${{ env.ECR_REGISTRY }}/h-game-backend:${{ github.sha }} ./backend
+        docker push ${{ env.ECR_REGISTRY }}/h-game-backend:${{ github.sha }}
+
+    - name: Build and push frontend
+      run: |
+        docker build -t ${{ env.ECR_REGISTRY }}/h-game-frontend:${{ github.sha }} ./frontend
+        docker push ${{ env.ECR_REGISTRY }}/h-game-frontend:${{ github.sha }}
+
+    - name: Update image tags in GitOps repo
+      run: |
+        git clone https://x-access-token:${{ secrets.GITOPS_PAT }}@github.com/Osomudeya/h-game-gitops.git
+        cd h-game-gitops/overlays/dev
+        kustomize edit set image h-game-backend=${{ env.ECR_REGISTRY }}/h-game-backend:${{ github.sha }}
+        kustomize edit set image h-game-frontend=${{ env.ECR_REGISTRY }}/h-game-frontend:${{ github.sha }}
+        git config user.name "GitHub Actions"
+        git config user.email "actions@github.com"
+        git add .
+        git commit -m "chore: Update images to ${{ github.sha }} [skip ci]"
+        git push origin main

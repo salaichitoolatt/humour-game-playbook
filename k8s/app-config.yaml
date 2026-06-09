@@ -1,0 +1,56 @@
+# ============================================
+# CONFIGMAP: Non-sensitive application settings
+# ============================================
+# Stores configuration outside Docker images
+# Can be updated without rebuilding images
+# Same image works for dev/staging/prod (different ConfigMaps)
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: h-game
+  labels:
+    app: h-game
+    component: configuration
+
+data:
+  # ============================================
+  # API Configuration
+  # ============================================
+  API_TIMEOUT: "30000"              # Request timeout in milliseconds (30 seconds)
+  API_RATE_LIMIT: "100"             # Requests per minute
+  PORT: "3001"                      # Backend server port
+  
+  # ============================================
+  # Logging Configuration
+  # ============================================
+  LOG_LEVEL: "info"                 # DEBUG, INFO, WARN, ERROR
+  LOG_FORMAT: "combined"           # json or combined (morgan format)
+  
+  # ============================================
+  # Feature Flags
+  # ============================================
+  ENABLE_CACHE: "true"              # Enable Redis caching
+  ENABLE_METRICS: "true"            # Enable Prometheus metrics
+  
+  # ============================================
+  # Connection Settings
+  # ============================================
+  DB_POOL_SIZE: "20"                # Database connection pool size
+  DB_IDLE_TIMEOUT: "30000"          # Database idle timeout (milliseconds)
+  DB_CONNECTION_TIMEOUT: "10000"    # Database connection timeout (milliseconds)
+  REDIS_TTL: "3600"                 # Redis cache TTL in seconds (1 hour)
+  
+  # ============================================
+  # Application Settings
+  # ============================================
+  NODE_ENV: "production"            # Environment name
+  APP_NAME: "h-game"                # Application name
+  
+  # ============================================
+  # Rate Limiting
+  # ============================================
+  RATE_LIMIT_WINDOW_MS: "900000"    # Rate limit window (15 minutes in milliseconds)
+  RATE_LIMIT_MAX_REQUESTS: "100"    # Max requests per window
+

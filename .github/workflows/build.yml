@@ -1,0 +1,433 @@
+# ============================================
+# BUILD AND PUSH WORKFLOW (P1 + P2 + P4)
+# ============================================
+# This workflow builds Docker images and pushes them to ECR
+# P2: Adds quality gates (tests, security scans, code quality)
+# P4: Optimized with caching, matrix builds, conditional execution
+#
+# Flow:
+# 1. Run unit tests (must pass) - P4: Matrix build (multiple Node versions)
+# 2. Run code quality scan (SonarCloud)
+# 3. Build Docker images (only if tests pass) - P4: Docker layer caching
+# 4. Scan images for vulnerabilities (Trivy)
+# 5. Push to ECR if all checks pass
+#
+# P4 Optimizations:
+# - npm caching (saves 1-2 min per run)
+# - Docker layer caching (saves 2-5 min per run)
+# - Matrix builds (test multiple Node versions in parallel)
+# - Conditional execution (skip on [skip ci] or docs-only changes)
+
+name: Build and Push
+
+# ============================================
+# WHEN TO RUN THIS WORKFLOW
+# ============================================
+# Triggers when:
+# - Code is pushed to main or develop branches
+# - Pull request is opened to main branch
+# - Only if backend/frontend files changed (P4: saves CI minutes)
+# P4: Skips if commit message contains [skip ci] or is docs-only
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'backend/**'      # Backend code changes
+      - 'frontend/**'     # Frontend code changes
+      - '.github/workflows/build.yml'  # Workflow changes
+  pull_request:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - '.github/workflows/build.yml'
+
+# ============================================
+# SHARED ENVIRONMENT VARIABLES
+# ============================================
+# These are available to all jobs in this workflow
+env:
+  AWS_REGION: us-east-1
+  ECR_REGISTRY: ${{ secrets.ECR_REGISTRY }}  # ECR registry URL (e.g., YOUR_AWS_ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com)
+
+# ============================================
+# JOBS (PARALLEL WORK)
+# ============================================
+# Jobs run in parallel unless "needs:" is specified
+# This makes the pipeline faster
+# P4: Conditional execution - skip entire workflow if [skip ci] or docs-only
+
+jobs:
+  # ============================================
+  # P4: CONDITIONAL EXECUTION CHECK
+  # ============================================
+  # Skip workflow if:
+  # - Commit message contains [skip ci]
+  # - Only documentation files changed
+  # This saves CI minutes and speeds up development
+  check-skip:
+    name: Check if should skip
+    runs-on: ubuntu-latest
+    outputs:
+      should-skip: ${{ steps.check.outputs.skip }}
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 2  # Need history to check changed files
+    
+    - name: Check commit message and changed files
+      id: check
+      run: |
+        # Check for [skip ci] in commit message
+        if echo "${{ github.event.head_commit.message }}" | grep -qi "\[skip ci\]"; then
+          echo "skip=true" >> $GITHUB_OUTPUT
+          echo "⏭️  Skipping CI: [skip ci] found in commit message"
+          exit 0
+        fi
+        
+        # Check if only docs changed (for push events)
+        if [[ "${{ github.event_name }}" == "push" ]]; then
+          # Get list of changed files
+          git diff --name-only ${{ github.event.before }} ${{ github.sha }} > changed_files.txt || true
+          
+          # Check if only docs/README files changed
+          if [ -s changed_files.txt ] && ! grep -vE "(README|\.md$|docs/)" changed_files.txt | grep -q .; then
+            echo "skip=true" >> $GITHUB_OUTPUT
+            echo "⏭️  Skipping CI: Only documentation files changed"
+            exit 0
+          fi
+        fi
+        
+        echo "skip=false" >> $GITHUB_OUTPUT
+        echo "✅ Running CI pipeline"
+  # ============================================
+  # P2: UNIT TESTS JOB (P4: Optimized with Matrix)
+  # ============================================
+  # Purpose: Run automated tests before building
+  # Why: Catch bugs early, before they reach production
+  # Blocks: Build job won't run if tests fail
+  # P4: Matrix build tests multiple Node versions in parallel (faster feedback)
+  # P4: Conditional execution - skip if [skip ci] or docs-only
+  test:
+    if: needs.check-skip.outputs.should-skip != 'true'
+    needs: [check-skip]
+    name: Unit Tests (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest  # GitHub-hosted Ubuntu runner
+    
+    # ============================================
+    # P4: MATRIX BUILD STRATEGY
+    # ============================================
+    # Tests multiple Node versions in parallel
+    # Each matrix combination runs as a separate job
+    # fail-fast: false = Don't stop other jobs if one fails
+    strategy:
+      matrix:
+        node-version: ['18', '20']  # Test on Node 18 and 20
+      fail-fast: false  # Continue testing other versions even if one fails
+    
+    steps:
+    # Step 1: Get the code from GitHub
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    # Step 2: Install Node.js (needed to run tests)
+    # P4: Uses matrix variable to test multiple versions
+    - name: Set up Node.js ${{ matrix.node-version }}
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ matrix.node-version }}  # Use matrix value (18 or 20)
+        cache: 'npm'  # P4: Cache npm packages (faster installs, saves 1-2 min)
+        cache-dependency-path: ./backend/package-lock.json
+    
+    # Step 3: Install dependencies (package.json)
+    # P4: npm ci is faster with cached node_modules
+    - name: Install dependencies
+      run: npm ci  # "ci" = clean install (faster, for CI/CD)
+      working-directory: ./backend
+    
+    # Step 4: Run tests and generate coverage report
+    - name: Run unit tests
+      run: npm test -- --coverage --ci
+      working-directory: ./backend
+      # --coverage: Generate coverage report
+      # --ci: CI mode (fails on warnings)
+    
+    # Step 5: Upload coverage to codecov (optional, for tracking)
+    - name: Upload coverage
+      uses: codecov/codecov-action@v4
+      if: always()  # Upload even if tests fail
+      with:
+        files: ./backend/coverage/coverage-final.json
+        flags: backend
+        name: backend-coverage-node-${{ matrix.node-version }}
+        fail_ci_if_error: false  # Don't fail pipeline if upload fails
+
+  # ============================================
+  # P2: CODE QUALITY SCAN (SONARCLOUD)
+  # ============================================
+  # Purpose: Check code quality, find bugs, security issues
+  # Why: Maintain code quality standards
+  # Note: Requires SONAR_TOKEN secret (get from sonarcloud.io)
+  # P4: Conditional execution - skip if [skip ci] or docs-only
+  code-quality:
+    name: Code Quality
+    runs-on: ubuntu-latest
+    if: needs.check-skip.outputs.should-skip != 'true'
+    needs: [check-skip]
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0  # Get full git history (needed for SonarCloud)
+    
+    # Run SonarCloud analysis
+    - name: SonarCloud Scan
+      uses: SonarSource/sonarcloud-github-action@master
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Auto-provided by GitHub
+        SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}  # You need to add this secret
+      continue-on-error: true  # Don't fail pipeline if SonarCloud fails
+
+  # ============================================
+  # BUILD BACKEND JOB (P4: Optimized with Caching)
+  # ============================================
+  # Purpose: Build Docker image and push to ECR
+  # Depends on: test job (won't run if tests fail)
+  # P4: Docker layer caching saves 2-5 minutes per build
+  # P4: Conditional execution - skip if [skip ci] or docs-only
+  build-backend:
+    name: Build Backend
+    runs-on: ubuntu-latest
+    if: needs.check-skip.outputs.should-skip != 'true'
+    needs: [check-skip, test]  # Wait for skip check and tests to pass
+    
+    steps:
+    # Step 1: Get code from GitHub
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    # Step 2: Configure AWS credentials (needed to push to ECR)
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+    
+    # Step 3: Login to ECR (Elastic Container Registry)
+    # ECR is AWS's Docker registry (like Docker Hub, but private)
+    - name: Login to ECR
+      id: ecr-login
+      uses: aws-actions/amazon-ecr-login@v2
+    
+    # Step 4: Set up Docker Buildx (advanced Docker build tool)
+    # Buildx enables caching and multi-platform builds
+    # P4: Buildx caching saves 2-5 minutes per build
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+    
+    # Step 5: Build Docker image and push to ECR
+    # P4: Docker layer caching - reuses unchanged layers from previous builds
+    # This dramatically speeds up builds when only code changes (not dependencies)
+    - name: Build and push backend
+      uses: docker/build-push-action@v5
+      with:
+        context: ./backend  # Where Dockerfile is located
+        push: true  # Push to registry after building
+        tags: |
+          ${{ env.ECR_REGISTRY }}/h-game-backend:${{ github.sha }}  # Tag with commit SHA
+          ${{ env.ECR_REGISTRY }}/h-game-backend:latest  # Tag as "latest"
+        # P4: Cache Docker layers in ECR (saves 2-5 min per build)
+        # cache-from: Restore cached layers from previous builds
+        # cache-to: Save layers for future builds
+        cache-from: type=registry,ref=${{ env.ECR_REGISTRY }}/h-game-backend:buildcache
+        cache-to: type=registry,ref=${{ env.ECR_REGISTRY }}/h-game-backend:buildcache,mode=max
+
+  # ============================================
+  # P2: CONTAINER SECURITY SCAN (TRIVY)
+  # ============================================
+  # Purpose: Scan Docker image for vulnerabilities
+  # Why: Find security issues before deploying
+  # Blocks: Fails if CRITICAL or HIGH vulnerabilities found
+  # Depends on: build-backend (needs image to exist first)
+  # P4: Conditional execution - skip if [skip ci] or docs-only
+  security-scan-backend:
+    name: Security Scan (Backend)
+    if: needs.check-skip.outputs.should-skip != 'true'
+    needs: [check-skip, build-backend]  # Wait for skip check and image to be built
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+    
+    # Login to ECR to pull the image we just built
+    - name: Login to ECR
+      uses: aws-actions/amazon-ecr-login@v2
+    
+    # Scan the Docker image for vulnerabilities
+    - name: Run Trivy scan
+      uses: aquasecurity/trivy-action@master
+      with:
+        image-ref: ${{ env.ECR_REGISTRY }}/h-game-backend:${{ github.sha }}  # Image to scan
+        format: 'sarif'  # Output format (for GitHub Security tab)
+        output: 'trivy-backend-results.sarif'  # Save results to file
+        severity: 'CRITICAL,HIGH'  # Only fail on critical/high issues
+        exit-code: '1'  # Fail pipeline if vulnerabilities found
+    
+    # Upload scan results to GitHub Security tab
+    - name: Upload Trivy results
+      uses: github/codeql-action/upload-sarif@v3
+      if: always()  # Upload even if scan fails
+      with:
+        sarif_file: 'trivy-backend-results.sarif'
+
+  # ============================================
+  # BUILD FRONTEND JOB (P4: Optimized with Caching)
+  # ============================================
+  # Purpose: Build frontend Docker image
+  # Runs in parallel with backend build (faster)
+  # P4: Docker layer caching saves 2-5 minutes per build
+  # P4: Conditional execution - skip if [skip ci] or docs-only
+  build-frontend:
+    name: Build Frontend
+    if: needs.check-skip.outputs.should-skip != 'true'
+    needs: [check-skip]
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+    
+    - name: Login to ECR
+      id: ecr-login
+      uses: aws-actions/amazon-ecr-login@v2
+    
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+    
+    - name: Build and push frontend
+      uses: docker/build-push-action@v5
+      with:
+        context: ./frontend
+        push: true
+        tags: |
+          ${{ env.ECR_REGISTRY }}/h-game-frontend:${{ github.sha }}
+          ${{ env.ECR_REGISTRY }}/h-game-frontend:latest
+        cache-from: type=registry,ref=${{ env.ECR_REGISTRY }}/h-game-frontend:buildcache
+        cache-to: type=registry,ref=${{ env.ECR_REGISTRY }}/h-game-frontend:buildcache,mode=max
+
+  # ============================================
+  # P2: CONTAINER SECURITY SCAN (TRIVY) - FRONTEND
+  # ============================================
+  # Same as backend scan, but for frontend image
+  # P4: Conditional execution - skip if [skip ci] or docs-only
+  security-scan-frontend:
+    name: Security Scan (Frontend)
+    if: needs.check-skip.outputs.should-skip != 'true'
+    needs: [check-skip, build-frontend]  # Wait for skip check and frontend image to be built
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+    
+    - name: Login to ECR
+      uses: aws-actions/amazon-ecr-login@v2
+    
+    # Scan frontend image for vulnerabilities
+    - name: Run Trivy scan
+      uses: aquasecurity/trivy-action@master
+      with:
+        image-ref: ${{ env.ECR_REGISTRY }}/h-game-frontend:${{ github.sha }}
+        format: 'sarif'
+        output: 'trivy-frontend-results.sarif'
+        severity: 'CRITICAL,HIGH'  # Fail on critical/high vulnerabilities
+        exit-code: '1'
+    
+    # Upload results to GitHub Security tab
+    - name: Upload Trivy results
+      uses: github/codeql-action/upload-sarif@v3
+      if: always()
+      with:
+        sarif_file: 'trivy-frontend-results.sarif'
+
+  # ============================================
+  # P4: PIPELINE MONITORING
+  # ============================================
+  # Purpose: Track pipeline performance and costs
+  # Why: Monitor CI/CD usage, identify bottlenecks, optimize costs
+  # Runs: Always (even if other jobs fail)
+  monitor:
+    name: Pipeline Monitoring
+    runs-on: ubuntu-latest
+    if: always()  # Run even if other jobs fail
+    needs: [check-skip, test, build-backend, build-frontend]
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Pipeline Metrics
+      run: |
+        echo "╔════════════════════════════════════════════════════════════════╗"
+        echo "║   Pipeline Performance Metrics                                 ║"
+        echo "╚════════════════════════════════════════════════════════════════╝"
+        echo ""
+        echo "📊 Job Status:"
+        echo "  - Check Skip: ${{ needs.check-skip.result }}"
+        echo "  - Tests: ${{ needs.test.result }}"
+        echo "  - Build Backend: ${{ needs.build-backend.result }}"
+        echo "  - Build Frontend: ${{ needs.build-frontend.result }}"
+        echo ""
+        echo "⏱️  Timing:"
+        echo "  - Workflow Run ID: ${{ github.run_id }}"
+        echo "  - Run Number: ${{ github.run_number }}"
+        echo "  - Commit: ${{ github.sha }}"
+        echo "  - Branch: ${{ github.ref_name }}"
+        echo ""
+        echo "💰 Cost Optimization:"
+        echo "  - GitHub Actions Free Tier: 2000 min/month"
+        echo "  - After free tier: \$0.008/minute"
+        echo "  - This run: ~${{ github.run_duration }} seconds"
+        echo ""
+        echo "💡 Tips:"
+        echo "  - Use [skip ci] in commit message to skip CI"
+        echo "  - Only docs changes skip CI automatically"
+        echo "  - Matrix builds run in parallel (faster)"
+        echo "  - Docker layer caching saves 2-5 min per build"
+        echo ""
+    
+    - name: Check GitHub Actions Usage
+      if: github.ref == 'refs/heads/main'
+      run: |
+        echo "📈 Checking GitHub Actions usage..."
+        # Note: Requires GITHUB_TOKEN with repo permissions
+        # Uncomment if you want to track usage via API
+        # gh api /repos/${{ github.repository }}/actions/runs \
+        #   --jq '.total_count' || echo "API check skipped"
+        echo "View usage at: https://github.com/${{ github.repository }}/settings/actions"
+

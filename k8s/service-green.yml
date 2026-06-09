@@ -1,0 +1,34 @@
+# ============================================
+# GREEN SERVICE (P3: Blue/Green Deployment)
+# ============================================
+# Purpose: Internal service for green pods (used for smoke testing)
+#
+# Note: This service is NOT used for production traffic
+# Production traffic goes through backend-service (which switches between blue/green)
+#
+# Used for:
+# - Smoke testing green deployment before switching traffic
+# - Internal communication between services
+# - Health checks
+#
+# Smoke test example:
+# curl http://backend-green-service.<namespace>.svc.cluster.local:3001/health
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-green-service
+  labels:
+    app: backend
+    version: green
+spec:
+  type: ClusterIP  # Internal service (not exposed externally)
+  selector:
+    app: backend
+    version: green  # Routes to green pods only
+  ports:
+  - name: http
+    protocol: TCP
+    port: 3001  # Service port
+    targetPort: 3001  # Pod port
+

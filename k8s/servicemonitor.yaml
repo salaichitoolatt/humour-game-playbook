@@ -1,0 +1,24 @@
+# ============================================
+# SERVICEMONITOR FOR PROMETHEUS
+# ============================================
+# Tells Prometheus Operator which services to scrape for metrics
+# Prometheus Operator automatically discovers ServiceMonitors in namespaces
+# with label: monitoring=enabled
+
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: h-game-backend
+  namespace: h-game
+  labels:
+    app: backend
+    release: prometheus  # Must match Prometheus Operator release name
+spec:
+  selector:
+    matchLabels:
+      app: backend  # Must match Service labels
+  endpoints:
+  - port: http  # Must match Service port name (not number!)
+    path: /metrics  # Metrics endpoint path
+    interval: 15s  # Scrape interval
+    scrapeTimeout: 10s  # Timeout for each scrape

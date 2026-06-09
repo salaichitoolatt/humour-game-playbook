@@ -1,0 +1,162 @@
+{
+  "dashboard": {
+    "title": "H-Game Unified Observability",
+    "tags": ["observability", "metrics", "logs", "traces", "h-game"],
+    "timezone": "browser",
+    "schemaVersion": 16,
+    "version": 1,
+    "refresh": "30s",
+    "panels": [
+      {
+        "id": 1,
+        "title": "SLO Status",
+        "type": "stat",
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 0,
+          "y": 0
+        },
+        "targets": [
+          {
+            "expr": "slo:availability:ratio",
+            "refId": "A",
+            "legendFormat": "Availability: {{ $value | humanizePercentage }}",
+            "datasource": "Prometheus"
+          },
+          {
+            "expr": "slo:latency:p95",
+            "refId": "B",
+            "legendFormat": "p95 Latency: {{ $value }}s",
+            "datasource": "Prometheus"
+          },
+          {
+            "expr": "slo:error_rate:ratio",
+            "refId": "C",
+            "legendFormat": "Error Rate: {{ $value | humanizePercentage }}",
+            "datasource": "Prometheus"
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "title": "Error Budget",
+        "type": "gauge",
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 12,
+          "y": 0
+        },
+        "targets": [
+          {
+            "expr": "slo:availability:error_budget",
+            "refId": "A",
+            "legendFormat": "Availability Error Budget: {{ $value | humanizePercentage }}",
+            "datasource": "Prometheus"
+          },
+          {
+            "expr": "slo:latency:p95:error_budget",
+            "refId": "B",
+            "legendFormat": "Latency p95 Error Budget: {{ $value | humanizePercentage }}",
+            "datasource": "Prometheus"
+          },
+          {
+            "expr": "slo:error_rate:error_budget",
+            "refId": "C",
+            "legendFormat": "Error Rate Error Budget: {{ $value | humanizePercentage }}",
+            "datasource": "Prometheus"
+          }
+        ]
+      },
+      {
+        "id": 3,
+        "title": "Request Rate",
+        "type": "graph",
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 0,
+          "y": 8
+        },
+        "targets": [
+          {
+            "expr": "rate(http_requests_total{job=\"backend-service\"}[5m])",
+            "refId": "A",
+            "legendFormat": "{{method}} {{route}}",
+            "datasource": "Prometheus"
+          }
+        ]
+      },
+      {
+        "id": 4,
+        "title": "Latency (p50, p95, p99)",
+        "type": "graph",
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 12,
+          "y": 8
+        },
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.50, rate(http_request_duration_seconds_bucket{job=\"backend-service\"}[5m]))",
+            "refId": "A",
+            "legendFormat": "p50",
+            "datasource": "Prometheus"
+          },
+          {
+            "expr": "histogram_quantile(0.95, rate(http_request_duration_seconds_bucket{job=\"backend-service\"}[5m]))",
+            "refId": "B",
+            "legendFormat": "p95",
+            "datasource": "Prometheus"
+          },
+          {
+            "expr": "histogram_quantile(0.99, rate(http_request_duration_seconds_bucket{job=\"backend-service\"}[5m]))",
+            "refId": "C",
+            "legendFormat": "p99",
+            "datasource": "Prometheus"
+          }
+        ]
+      },
+      {
+        "id": 5,
+        "title": "Error Rate",
+        "type": "graph",
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 0,
+          "y": 16
+        },
+        "targets": [
+          {
+            "expr": "rate(http_errors_total{job=\"backend-service\"}[5m]) / rate(http_requests_total{job=\"backend-service\"}[5m])",
+            "refId": "A",
+            "legendFormat": "Error Rate",
+            "datasource": "Prometheus"
+          }
+        ]
+      },
+      {
+        "id": 6,
+        "title": "Recent Logs",
+        "type": "logs",
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 12,
+          "y": 16
+        },
+        "targets": [
+          {
+            "expr": "{namespace=\"h-game\", app=\"backend\"}",
+            "refId": "A",
+            "datasource": "Loki"
+          }
+        ]
+      }
+    ]
+  }
+}
+

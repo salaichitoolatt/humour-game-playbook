@@ -1,0 +1,64 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-migration
+  namespace: h-game
+spec:
+  template:
+    spec:
+      containers:
+      - name: postgres-import
+        image: postgres:15-alpine
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          runAsUser: 999
+          capabilities:
+            drop:
+            - ALL
+        command:
+        - /bin/sh
+        - -c
+        - |
+          echo "Starting migration to RDS..."
+          # Get RDS endpoint from environment variable (set from Terraform output)
+          # If not set, use the hardcoded value as fallback
+          RDS_HOST="${RDS_ENDPOINT:-REPLACE_WITH_YOUR_RDS_ENDPOINT}"
+          echo "Connecting to RDS: $RDS_HOST"
+          # Use environment variables from Secret
+          psql -h "$RDS_HOST" \
+               -U $PGUSER \
+               -d $PGDATABASE \
+               -f /tmp/migration.sql
+          echo "Migration complete!"
+        env:
+        # Use Secret instead of hardcoded password
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: postgres-password
+        - name: PGUSER
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: postgres-user
+        - name: PGDATABASE
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: postgres-db
+        # RDS endpoint (optional - will use hardcoded fallback if not set)
+        # Get from Terraform: terraform output -raw rds_endpoint | cut -d: -f1
+        - name: RDS_ENDPOINT
+          value: "REPLACE_WITH_YOUR_RDS_ENDPOINT"  # From Terraform: terraform output -raw rds_endpoint (host part)
+        volumeMounts:
+        - name: migration-sql
+          mountPath: /tmp
+      volumes:
+      - name: migration-sql
+        configMap:
+          name: migration-sql
+      restartPolicy: Never
+  backoffLimit: 3
+

@@ -1,0 +1,68 @@
+services:
+  postgres:
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"      # Maximum 10MB per log file
+        max-file: "3"        # Keep 3 log files (30MB total)
+
+  redis:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  backend:
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'  # Maximum: container can't use more than 1 CPU core
+          memory: 512M  # Maximum: container can't use more than 512MB RAM
+        reservations:  # Guaranteed: container always gets at least 0.5 CPU
+          cpus: '0.5'
+          memory: 256M  # Guaranteed: container always gets at least 256MB RAM
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"  # Each log file max 10MB
+        max-file: "3"  # Keep only 3 log files (30MB total max)
+
+  frontend:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'  # Maximum: container can't use more than 0.5 CPU core
+          memory: 256M  # Maximum: container can't use more than 256MB RAM
+        reservations:  # Guaranteed: container always gets at least 0.25 CPU
+          cpus: '0.25'
+          memory: 128M  # Guaranteed: container always gets at least 128MB RAM
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"  # Each log file max 10MB
+        max-file: "3"  # Keep only 3 log files (30MB total max)
+    # Advanced Security (Optional - uncomment to enable)
+    # read_only: true              # Container filesystem is read-only
+    # tmpfs:
+    #   - /tmp                     # Allow temporary files in memory
+    #   - /var/run                 # Allow runtime files
+    #   - /var/cache/nginx         # nginx cache directory
+    # security_opt:
+    #   - no-new-privileges:true   # Prevent privilege escalation

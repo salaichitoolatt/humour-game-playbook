@@ -1,0 +1,46 @@
+# SLO Alert Rules for H-Game
+# These rules alert when error budgets are at risk
+
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: h-game-slo-alerts
+  namespace: monitoring
+  labels:
+    release: prometheus  # Must match Prometheus ruleSelector
+    role: alert-rules
+spec:
+  groups:
+  - name: slo.alerts
+    interval: 30s
+    rules:
+    - alert: SLOAvailabilityViolation
+      expr: slo:availability:error_budget > 0.5
+      for: 5m
+      labels:
+        severity: critical
+        slo: availability
+      annotations:
+        summary: "Availability SLO at risk"
+        description: "Error budget consumed: {{ $value | humanizePercentage }} (threshold: 50%)"
+    
+    - alert: SLOLatencyViolation
+      expr: slo:latency:p95:error_budget > 0.5
+      for: 5m
+      labels:
+        severity: warning
+        slo: latency
+      annotations:
+        summary: "Latency SLO at risk"
+        description: "p95 latency error budget consumed: {{ $value | humanizePercentage }} (threshold: 50%)"
+    
+    - alert: SLOErrorRateViolation
+      expr: slo:error_rate:error_budget > 0.5
+      for: 5m
+      labels:
+        severity: critical
+        slo: error_rate
+      annotations:
+        summary: "Error rate SLO at risk"
+        description: "Error rate error budget consumed: {{ $value | humanizePercentage }} (threshold: 50%)"
+
